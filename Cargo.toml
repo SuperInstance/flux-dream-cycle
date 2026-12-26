@@ -1,4 +1,10 @@
 [package]
+description = "Priority-based task scheduler with recurring tasks, retry logic, and deadline tracking for FLUX agents"
+license = "MIT"
+repository = "https://github.com/SuperInstance/flux-dream-cycle"
+readme = "README.md"
+keywords = ["scheduler", "tasks", "retry", "deadlines", "flux"]
+categories = ["command-line-utilities", "development-tools"]
 name = "flux-dream-cycle"
 version = "0.1.0"
 edition = "2021"
