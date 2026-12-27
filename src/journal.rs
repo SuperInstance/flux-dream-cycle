@@ -1,18 +1,21 @@
-/// Dream journal: log experiences for later analysis.
-
-use std::collections::HashMap;
+//! Dream journal: log experiences for later analysis.
 
 /// The vividness/quality level of a dream entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Vividness {
+    /// 0.
     Faint = 0,
+    /// 1.
     Moderate = 1,
+    /// 2.
     Vivid = 2,
+    /// 3.
     HyperReal = 3,
 }
 
 /// Tags that can be applied to journal entries.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[allow(missing_docs)] // self-describing labels
 pub enum DreamTag {
     Nightmare,
     Recurring,
@@ -46,25 +49,40 @@ impl std::fmt::Display for DreamTag {
 /// A single journal entry recording a dream experience.
 #[derive(Clone, Debug)]
 pub struct JournalEntry {
+    /// Id assigned by `record` (1, 2, …).
     pub id: u32,
+    /// Caller's tick.
     pub tick: u64,
+    /// Free text.
     pub description: String,
+    /// Vividness level.
     pub vividness: Vividness,
-    pub emotional_intensity: f64, // 0.0 (calm) to 1.0 (intense)
+    /// Clamped to `[0, 1]` by `record` (NaN stays NaN).
+    pub emotional_intensity: f64,
+    /// Tags.
     pub tags: Vec<DreamTag>,
+    /// Keywords (matched case-insensitively by `search_by_keyword`).
     pub keywords: Vec<String>,
-    pub analysis: Option<String>,  // post-waking analysis
+    /// Optional analysis added later.
+    pub analysis: Option<String>,
 }
 
 /// A summary of journal statistics.
 #[derive(Clone, Debug, Default)]
 pub struct JournalSummary {
+    /// Number of entries.
     pub total_entries: usize,
+    /// Most frequent tag; ties go to the tag that appears first in the journal.
     pub most_common_tag: Option<DreamTag>,
+    /// Most frequent keyword (exact string); ties go to the first seen.
     pub most_common_keyword: Option<String>,
+    /// Mean of `Vividness as u32` (0.0–3.0).
     pub average_vividness: f64,
+    /// Mean emotional intensity.
     pub average_emotional_intensity: f64,
+    /// Entries tagged `Nightmare`.
     pub nightmare_count: usize,
+    /// Entries tagged `Lucid`.
     pub lucid_count: usize,
 }
 
@@ -74,7 +92,14 @@ pub struct DreamJournal {
     next_id: u32,
 }
 
+impl Default for DreamJournal {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DreamJournal {
+    /// An empty journal.
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
@@ -107,9 +132,15 @@ impl DreamJournal {
         id
     }
 
-    /// Add a post-waking analysis to an entry.
+    /// Set (or replace) the analysis of an entry.
+    ///
+    /// # Errors
+    /// `"Entry not found"` for an unknown id.
     pub fn add_analysis(&mut self, id: u32, analysis: &str) -> Result<(), String> {
-        let entry = self.entries.iter_mut().find(|e| e.id == id)
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|e| e.id == id)
             .ok_or("Entry not found")?;
         entry.analysis = Some(analysis.to_string());
         Ok(())
@@ -125,24 +156,33 @@ impl DreamJournal {
         &self.entries
     }
 
-    /// Search entries by keyword.
+    /// Entries with a keyword equal to `keyword` ignoring ASCII case, or
+    /// whose description contains it (lower-cased substring match).
     pub fn search_by_keyword(&self, keyword: &str) -> Vec<&JournalEntry> {
-        self.entries.iter()
-            .filter(|e| e.keywords.iter().any(|k| k.eq_ignore_ascii_case(keyword)) || e.description.to_lowercase().contains(&keyword.to_lowercase()))
+        self.entries
+            .iter()
+            .filter(|e| {
+                e.keywords.iter().any(|k| k.eq_ignore_ascii_case(keyword))
+                    || e.description
+                        .to_lowercase()
+                        .contains(&keyword.to_lowercase())
+            })
             .collect()
     }
 
     /// Filter entries by tag.
     pub fn filter_by_tag(&self, tag: &DreamTag) -> Vec<&JournalEntry> {
-        self.entries.iter()
+        self.entries
+            .iter()
             .filter(|e| e.tags.contains(tag))
             .collect()
     }
 
-    /// Get entries within a tick range.
+    /// Entries with `start <= tick <= end` (inclusive).
     pub fn entries_in_range(&self, start: u64, end: u64) -> Vec<&JournalEntry> {
-        self.entries.iter()
-            .filter(|e| e.tick >= start && e.tick <= end)
+        self.entries
+            .iter()
+            .filter(|e| (start..=end).contains(&e.tick))
             .collect()
     }
 
@@ -154,32 +194,46 @@ impl DreamJournal {
 
         let total = self.entries.len();
 
-        // Count tag frequencies
-        let mut tag_counts: HashMap<&DreamTag, usize> = HashMap::new();
-        for entry in &self.entries {
-            for tag in &entry.tags {
-                *tag_counts.entry(tag).or_insert(0) += 1;
+        // Count frequencies in first-seen order so ties are deterministic
+        // (earlier releases broke ties by HashMap iteration order).
+        fn mode<T: PartialEq + Clone>(items: impl Iterator<Item = T>) -> Option<T> {
+            let mut counts: Vec<(T, usize)> = Vec::new();
+            for it in items {
+                match counts.iter_mut().find(|(x, _)| *x == it) {
+                    Some((_, c)) => *c += 1,
+                    None => counts.push((it, 1)),
+                }
             }
-        }
-        let most_common_tag = tag_counts.into_iter()
-            .max_by_key(|(_, count)| *count)
-            .map(|(tag, _)| tag.clone());
-
-        // Count keyword frequencies
-        let mut kw_counts: HashMap<&str, usize> = HashMap::new();
-        for entry in &self.entries {
-            for kw in &entry.keywords {
-                *kw_counts.entry(kw.as_str()).or_insert(0) += 1;
+            let mut best: Option<(T, usize)> = None;
+            for (x, c) in counts {
+                if best.as_ref().is_none_or(|(_, bc)| c > *bc) {
+                    best = Some((x, c));
+                }
             }
+            best.map(|(x, _)| x)
         }
-        let most_common_keyword = kw_counts.into_iter()
-            .max_by_key(|(_, count)| *count)
-            .map(|(kw, _)| kw.to_string());
+        let most_common_tag = mode(self.entries.iter().flat_map(|e| e.tags.iter().cloned()));
+        let most_common_keyword =
+            mode(self.entries.iter().flat_map(|e| e.keywords.iter().cloned()));
 
-        let avg_vividness = self.entries.iter().map(|e| e.vividness as u32).sum::<u32>() as f64 / total as f64;
-        let avg_emotional = self.entries.iter().map(|e| e.emotional_intensity).sum::<f64>() / total as f64;
-        let nightmare_count = self.entries.iter().filter(|e| e.tags.contains(&DreamTag::Nightmare)).count();
-        let lucid_count = self.entries.iter().filter(|e| e.tags.contains(&DreamTag::Lucid)).count();
+        let avg_vividness =
+            self.entries.iter().map(|e| e.vividness as u32).sum::<u32>() as f64 / total as f64;
+        let avg_emotional = self
+            .entries
+            .iter()
+            .map(|e| e.emotional_intensity)
+            .sum::<f64>()
+            / total as f64;
+        let nightmare_count = self
+            .entries
+            .iter()
+            .filter(|e| e.tags.contains(&DreamTag::Nightmare))
+            .count();
+        let lucid_count = self
+            .entries
+            .iter()
+            .filter(|e| e.tags.contains(&DreamTag::Lucid))
+            .count();
 
         JournalSummary {
             total_entries: total,
@@ -192,9 +246,14 @@ impl DreamJournal {
         }
     }
 
-    /// Get the total number of entries.
+    /// Number of entries.
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// `true` if there are no entries.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 }
 
@@ -205,7 +264,14 @@ mod tests {
     #[test]
     fn test_record_entry() {
         let mut j = DreamJournal::new();
-        let id = j.record(10, "Flying over mountains", Vividness::Vivid, 0.7, vec![DreamTag::Flying], vec!["mountains".to_string()]);
+        let id = j.record(
+            10,
+            "Flying over mountains",
+            Vividness::Vivid,
+            0.7,
+            vec![DreamTag::Flying],
+            vec!["mountains".to_string()],
+        );
         assert_eq!(id, 1);
         assert_eq!(j.len(), 1);
     }
@@ -215,14 +281,31 @@ mod tests {
         let mut j = DreamJournal::new();
         let id = j.record(10, "A dream", Vividness::Moderate, 0.5, vec![], vec![]);
         j.add_analysis(id, "Represents freedom").unwrap();
-        assert_eq!(j.get(id).unwrap().analysis.as_deref(), Some("Represents freedom"));
+        assert_eq!(
+            j.get(id).unwrap().analysis.as_deref(),
+            Some("Represents freedom")
+        );
     }
 
     #[test]
     fn test_search_by_keyword() {
         let mut j = DreamJournal::new();
-        j.record(1, "Ocean waves at night", Vividness::Vivid, 0.6, vec![], vec!["ocean".to_string(), "night".to_string()]);
-        j.record(2, "Mountain climbing", Vividness::Faint, 0.3, vec![], vec!["mountain".to_string()]);
+        j.record(
+            1,
+            "Ocean waves at night",
+            Vividness::Vivid,
+            0.6,
+            vec![],
+            vec!["ocean".to_string(), "night".to_string()],
+        );
+        j.record(
+            2,
+            "Mountain climbing",
+            Vividness::Faint,
+            0.3,
+            vec![],
+            vec!["mountain".to_string()],
+        );
         let results = j.search_by_keyword("ocean");
         assert_eq!(results.len(), 1);
     }
@@ -230,9 +313,30 @@ mod tests {
     #[test]
     fn test_filter_by_tag() {
         let mut j = DreamJournal::new();
-        j.record(1, "Scary monster", Vividness::HyperReal, 0.9, vec![DreamTag::Nightmare], vec![]);
-        j.record(2, "Nice walk", Vividness::Faint, 0.1, vec![DreamTag::Flying], vec![]);
-        j.record(3, "Another scary thing", Vividness::Vivid, 0.8, vec![DreamTag::Nightmare], vec![]);
+        j.record(
+            1,
+            "Scary monster",
+            Vividness::HyperReal,
+            0.9,
+            vec![DreamTag::Nightmare],
+            vec![],
+        );
+        j.record(
+            2,
+            "Nice walk",
+            Vividness::Faint,
+            0.1,
+            vec![DreamTag::Flying],
+            vec![],
+        );
+        j.record(
+            3,
+            "Another scary thing",
+            Vividness::Vivid,
+            0.8,
+            vec![DreamTag::Nightmare],
+            vec![],
+        );
         let nightmares = j.filter_by_tag(&DreamTag::Nightmare);
         assert_eq!(nightmares.len(), 2);
     }
@@ -251,9 +355,30 @@ mod tests {
     #[test]
     fn test_summarize() {
         let mut j = DreamJournal::new();
-        j.record(1, "Nightmare 1", Vividness::HyperReal, 0.9, vec![DreamTag::Nightmare], vec!["dark".to_string()]);
-        j.record(2, "Nightmare 2", Vividness::Vivid, 0.8, vec![DreamTag::Nightmare, DreamTag::Recurring], vec!["dark".to_string(), "shadow".to_string()]);
-        j.record(3, "Lucid dream", Vividness::HyperReal, 0.7, vec![DreamTag::Lucid], vec!["control".to_string()]);
+        j.record(
+            1,
+            "Nightmare 1",
+            Vividness::HyperReal,
+            0.9,
+            vec![DreamTag::Nightmare],
+            vec!["dark".to_string()],
+        );
+        j.record(
+            2,
+            "Nightmare 2",
+            Vividness::Vivid,
+            0.8,
+            vec![DreamTag::Nightmare, DreamTag::Recurring],
+            vec!["dark".to_string(), "shadow".to_string()],
+        );
+        j.record(
+            3,
+            "Lucid dream",
+            Vividness::HyperReal,
+            0.7,
+            vec![DreamTag::Lucid],
+            vec!["control".to_string()],
+        );
         let summary = j.summarize();
         assert_eq!(summary.total_entries, 3);
         assert_eq!(summary.nightmare_count, 2);

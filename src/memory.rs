@@ -1,50 +1,84 @@
-/// Memory consolidation simulation: replay and strengthen important memories during sleep.
+//! Memory consolidation simulation: replay and strengthen important memories during sleep.
 
 use std::collections::HashMap;
 
 /// Importance level of a memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Importance {
+    /// Initial strength 0.2; not replayed; can be forgotten.
     Trivial = 0,
+    /// Initial strength 0.4; not replayed; can be forgotten.
     Low = 1,
+    /// Initial strength 0.6; replayed.
     Medium = 2,
+    /// Initial strength 0.8; replayed; never forgotten.
     High = 3,
+    /// Initial strength 1.0; replayed; never forgotten.
     Critical = 4,
 }
 
 /// A single memory unit that can be consolidated.
 #[derive(Clone, Debug)]
 pub struct Memory {
+    /// Id assigned by `create_memory` (1, 2, …).
     pub id: u32,
+    /// Free-form content.
     pub content: String,
+    /// Importance class (fixes the initial strength and replay/forget rules).
     pub importance: Importance,
-    pub strength: f64,       // 0.0 (forgotten) to 1.0 (perfectly remembered)
-    pub access_count: u32,    // how many times this memory has been accessed
-    pub last_accessed: u64,   // tick of last access
-    pub created_at: u64,      // tick of creation
-    pub replay_count: u32,    // how many times replayed during consolidation
+    /// Strength in `[0, 1]`.
+    pub strength: f64,
+    /// Number of `access` calls.
+    pub access_count: u32,
+    /// Tick of the last `access` (creation tick initially).
+    pub last_accessed: u64,
+    /// Creation tick.
+    pub created_at: u64,
+    /// Number of consolidation passes that replayed this memory.
+    pub replay_count: u32,
 }
 
 /// A record of a consolidation pass.
 #[derive(Clone, Debug)]
 pub struct ConsolidationRecord {
+    /// Tick passed to `consolidate`.
     pub tick: u64,
+    /// Memories of importance ≥ Medium (all of them are replayed).
     pub memories_replayed: usize,
+    /// Replayed memories whose strength was above 0.5 right after the
+    /// boost — a threshold count, not "memories whose strength rose".
     pub memories_strengthened: usize,
+    /// Memories removed in this pass.
     pub memories_forgotten: usize,
 }
 
-/// The memory consolidation engine that replays and strengthens memories during sleep.
+/// A toy replay-and-decay model of memory consolidation.
+///
+/// Per [`consolidate`](Self::consolidate) pass, every memory of importance
+/// ≥ Medium gains `+0.15` (capped at 1.0); then every memory loses `0.01`
+/// (floored at 0); then memories below `0.05` with importance < High are
+/// removed. Net effect: Medium and above never decay; a Trivial memory
+/// (0.2) is removed on pass 16, a Low one (0.4) on pass 36. These
+/// constants are fixed and illustrative, not fitted to any data.
 pub struct MemoryConsolidator {
+    /// Live memories by id.
     pub memories: HashMap<u32, Memory>,
     next_id: u32,
+    /// One record per `consolidate` call.
     pub consolidation_log: Vec<ConsolidationRecord>,
-    decay_rate: f64,          // how much strength decays per tick
-    replay_boost: f64,        // how much strength increases per replay
+    decay_rate: f64,           // how much strength decays per tick
+    replay_boost: f64,         // how much strength increases per replay
     forgetting_threshold: f64, // strength below which a memory is forgotten
 }
 
+impl Default for MemoryConsolidator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MemoryConsolidator {
+    /// Empty, with decay 0.01, replay boost 0.15, forgetting threshold 0.05.
     pub fn new() -> Self {
         Self {
             memories: HashMap::new(),
@@ -67,20 +101,24 @@ impl MemoryConsolidator {
             Importance::High => 0.8,
             Importance::Critical => 1.0,
         };
-        self.memories.insert(id, Memory {
+        self.memories.insert(
             id,
-            content: content.to_string(),
-            importance,
-            strength: initial_strength,
-            access_count: 0,
-            last_accessed: tick,
-            created_at: tick,
-            replay_count: 0,
-        });
+            Memory {
+                id,
+                content: content.to_string(),
+                importance,
+                strength: initial_strength,
+                access_count: 0,
+                last_accessed: tick,
+                created_at: tick,
+                replay_count: 0,
+            },
+        );
         id
     }
 
-    /// Access a memory, boosting its access count and last_accessed time.
+    /// Record an access (count and tick); strength is **not** changed.
+    /// `None` if the id is unknown or was forgotten.
     pub fn access(&mut self, id: u32, tick: u64) -> Option<&Memory> {
         if let Some(mem) = self.memories.get_mut(&id) {
             mem.access_count += 1;
@@ -91,7 +129,7 @@ impl MemoryConsolidator {
         }
     }
 
-    /// Apply natural decay to all memories for one tick.
+    /// Subtract 0.01 from every strength (floored at 0); forgets nothing.
     pub fn decay(&mut self) {
         for mem in self.memories.values_mut() {
             mem.strength = (mem.strength - self.decay_rate).max(0.0);
@@ -111,8 +149,11 @@ impl MemoryConsolidator {
         sorted.sort_by(|&a, &b| {
             let ma = &self.memories[&a];
             let mb = &self.memories[&b];
-            mb.importance.cmp(&ma.importance)
-                .then_with(|| ma.strength.partial_cmp(&mb.strength).unwrap_or(std::cmp::Ordering::Equal))
+            mb.importance.cmp(&ma.importance).then_with(|| {
+                ma.strength
+                    .partial_cmp(&mb.strength)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
         });
 
         for id in &sorted {
@@ -138,8 +179,12 @@ impl MemoryConsolidator {
         }
 
         // Remove forgotten memories
-        let to_remove: Vec<u32> = self.memories.iter()
-            .filter(|(_, mem)| mem.strength < self.forgetting_threshold && mem.importance < Importance::High)
+        let to_remove: Vec<u32> = self
+            .memories
+            .iter()
+            .filter(|(_, mem)| {
+                mem.strength < self.forgetting_threshold && mem.importance < Importance::High
+            })
             .map(|(&id, _)| id)
             .collect();
         for id in to_remove {
@@ -164,7 +209,11 @@ impl MemoryConsolidator {
     /// Get all memories sorted by strength (strongest first).
     pub fn strongest_memories(&self, n: usize) -> Vec<&Memory> {
         let mut sorted: Vec<&Memory> = self.memories.values().collect();
-        sorted.sort_by(|a, b| b.strength.partial_cmp(&a.strength).unwrap_or(std::cmp::Ordering::Equal));
+        sorted.sort_by(|a, b| {
+            b.strength
+                .partial_cmp(&a.strength)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         sorted.into_iter().take(n).collect()
     }
 

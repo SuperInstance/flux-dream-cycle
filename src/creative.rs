@@ -1,61 +1,88 @@
-/// Creative association engine: link seemingly unrelated concepts.
+//! Creative association engine: link seemingly unrelated concepts.
 
 use std::collections::HashMap;
 
 /// An association link between two concepts.
 #[derive(Clone, Debug)]
 pub struct Association {
+    /// One endpoint (as first given).
     pub concept_a: String,
+    /// The other endpoint.
     pub concept_b: String,
-    pub strength: f64,      // 0.0 (weak) to 1.0 (strong)
-    pub co_occurrences: u32, // how many times they appeared together
+    /// 0.2 on creation, +0.1 per repeat `associate`, capped at 1.0.
+    pub strength: f64,
+    /// Number of `associate` calls for this pair (either order).
+    pub co_occurrences: u32,
+    /// Tick of the first `associate` call.
     pub created_at: u64,
 }
 
 /// A concept node in the association graph.
 #[derive(Clone, Debug)]
 pub struct Concept {
+    /// Unique name.
     pub name: String,
+    /// Free-form category (kept from the first `add_concept`).
     pub category: String,
-    pub associations: Vec<String>, // names of associated concepts
-    pub activation: f64,           // current activation level (spreading activation)
+    /// Names of associated concepts, in association order.
+    pub associations: Vec<String>,
+    /// Activation from the last `spread_activation` call.
+    pub activation: f64,
 }
 
 /// Result of an association query.
 #[derive(Clone, Debug)]
 pub struct AssociationResult {
+    /// The neighbouring concept.
     pub concept: String,
+    /// The association strength.
     pub strength: f64,
+    /// `[query, neighbour]`.
     pub path: Vec<String>,
 }
 
-/// The creative association engine that builds and queries concept relationships.
+/// An undirected concept graph with breadth-first "bridges" and
+/// halving spreading activation. A toy model of associative recall; the
+/// constants (0.2 initial strength, +0.1 per repeat, ×0.5 per hop) are
+/// illustrative.
 pub struct CreativeEngine {
     concepts: HashMap<String, Concept>,
     associations: Vec<Association>,
-    association_threshold: f64,
+}
+
+impl Default for CreativeEngine {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CreativeEngine {
+    /// An empty graph.
     pub fn new() -> Self {
         Self {
             concepts: HashMap::new(),
             associations: Vec::new(),
-            association_threshold: 0.1,
         }
     }
 
-    /// Register a new concept.
+    /// Register a concept; a repeated name is ignored (its category is not
+    /// changed).
     pub fn add_concept(&mut self, name: &str, category: &str) {
-        self.concepts.entry(name.to_string()).or_insert_with(|| Concept {
-            name: name.to_string(),
-            category: category.to_string(),
-            associations: Vec::new(),
-            activation: 0.0,
-        });
+        self.concepts
+            .entry(name.to_string())
+            .or_insert_with(|| Concept {
+                name: name.to_string(),
+                category: category.to_string(),
+                associations: Vec::new(),
+                activation: 0.0,
+            });
     }
 
-    /// Create an association between two concepts.
+    /// Create (or strengthen) an undirected association.
+    ///
+    /// # Errors
+    /// `"Concept 'x' not found"` if either name is unknown;
+    /// `"Cannot associate a concept with itself"` if `a == b`.
     pub fn associate(&mut self, a: &str, b: &str, tick: u64) -> Result<(), String> {
         if !self.concepts.contains_key(a) {
             return Err(format!("Concept '{}' not found", a));
@@ -69,7 +96,8 @@ impl CreativeEngine {
 
         // Check if association already exists
         if let Some(existing) = self.associations.iter_mut().find(|assoc| {
-            (assoc.concept_a == a && assoc.concept_b == b) || (assoc.concept_a == b && assoc.concept_b == a)
+            (assoc.concept_a == a && assoc.concept_b == b)
+                || (assoc.concept_a == b && assoc.concept_b == a)
         }) {
             existing.co_occurrences += 1;
             existing.strength = (existing.strength + 0.1).min(1.0);
@@ -98,7 +126,7 @@ impl CreativeEngine {
         Ok(())
     }
 
-    /// Find concepts associated with a given concept.
+    /// Direct neighbours of `concept`, strongest first.
     pub fn find_associations(&self, concept: &str) -> Vec<AssociationResult> {
         let mut results = Vec::new();
         for assoc in &self.associations {
@@ -116,11 +144,17 @@ impl CreativeEngine {
                 });
             }
         }
-        results.sort_by(|a, b| b.strength.partial_cmp(&a.strength).unwrap_or(std::cmp::Ordering::Equal));
+        results.sort_by(|a, b| {
+            b.strength
+                .partial_cmp(&a.strength)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         results
     }
 
-    /// Find creative bridges: paths connecting two seemingly unrelated concepts.
+    /// A shortest path (fewest hops, ignoring strengths) from `a` to `b`,
+    /// endpoints included, by breadth-first search; `None` if unconnected.
+    /// `Some([a])` when `a == b`, even for an unknown name.
     pub fn find_bridge(&self, a: &str, b: &str) -> Option<Vec<String>> {
         if a == b {
             return Some(vec![a.to_string()]);
@@ -133,7 +167,9 @@ impl CreativeEngine {
         visited.insert(a.to_string());
 
         while let Some((current, path)) = queue.pop_front() {
-            let neighbors = self.concepts.get(&current)
+            let neighbors = self
+                .concepts
+                .get(&current)
                 .map(|c| c.associations.clone())
                 .unwrap_or_default();
 
@@ -154,7 +190,11 @@ impl CreativeEngine {
         None
     }
 
-    /// Spread activation from a concept to its neighbors (up to given depth).
+    /// Reset every activation to 0, then set `concept` to `initial` and each
+    /// concept at graph distance `d ≤ depth` to `initial · 0.5^d` (the
+    /// maximum over paths). Unknown `concept`: no change at all. Each wave
+    /// is deduplicated (cost at most `O(depth · edges · concepts)`); earlier releases
+    /// re-expanded duplicates, growing exponentially with depth.
     pub fn spread_activation(&mut self, concept: &str, initial_activation: f64, depth: usize) {
         if !self.concepts.contains_key(concept) {
             return;
@@ -173,8 +213,14 @@ impl CreativeEngine {
         for _ in 0..depth {
             let mut next_wave = Vec::new();
             for current in &current_wave {
-                let current_activation = self.concepts.get(current).map(|c| c.activation).unwrap_or(0.0);
-                let neighbors = self.concepts.get(current)
+                let current_activation = self
+                    .concepts
+                    .get(current)
+                    .map(|c| c.activation)
+                    .unwrap_or(0.0);
+                let neighbors = self
+                    .concepts
+                    .get(current)
                     .map(|c| c.associations.clone())
                     .unwrap_or_default();
 
@@ -184,16 +230,21 @@ impl CreativeEngine {
                     if let Some(n) = self.concepts.get_mut(&neighbor) {
                         n.activation = n.activation.max(new_activation);
                     }
-                    next_wave.push(neighbor);
+                    if !next_wave.contains(&neighbor) {
+                        next_wave.push(neighbor);
+                    }
                 }
             }
             current_wave = next_wave;
         }
     }
 
-    /// Get most activated concepts (sorted by activation level).
+    /// Up to `n` concepts with activation > 0, highest first (ties in
+    /// unspecified order).
     pub fn most_activated(&self, n: usize) -> Vec<(&str, f64)> {
-        let mut results: Vec<(&str, f64)> = self.concepts.iter()
+        let mut results: Vec<(&str, f64)> = self
+            .concepts
+            .iter()
             .filter(|(_, c)| c.activation > 0.0)
             .map(|(name, c)| (name.as_str(), c.activation))
             .collect();
@@ -201,7 +252,7 @@ impl CreativeEngine {
         results.into_iter().take(n).collect()
     }
 
-    /// Get number of concepts and associations.
+    /// `(number of concepts, number of associations)`.
     pub fn stats(&self) -> (usize, usize) {
         (self.concepts.len(), self.associations.len())
     }

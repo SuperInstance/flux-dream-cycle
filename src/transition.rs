@@ -1,7 +1,7 @@
-/// Sleep/wake transition protocols: manage smooth transitions between consciousness states.
+//! Sleep/wake transition protocols: manage smooth transitions between consciousness states.
 
-use crate::state_machine::DreamState;
 use crate::circadian::CircadianRhythm;
+use crate::state_machine::DreamState;
 
 /// Status of a sleep/wake transition.
 #[derive(Clone, Debug, PartialEq)]
@@ -141,7 +141,12 @@ impl TransitionManager {
     }
 
     /// Initiate a transition between two dream states.
-    pub fn initiate(&mut self, from: DreamState, to: DreamState, duration: u64) -> Result<&TransitionProtocol, String> {
+    pub fn initiate(
+        &mut self,
+        from: DreamState,
+        to: DreamState,
+        duration: u64,
+    ) -> Result<&TransitionProtocol, String> {
         let name = format!("{} -> {}", from, to);
         let mut protocol = TransitionProtocol::new(&name, from, to, duration);
         protocol.start();
@@ -151,7 +156,9 @@ impl TransitionManager {
 
     /// Process one tick of the current transition.
     pub fn process_tick(&mut self) -> Option<String> {
-        let is_complete = self.current_protocol.as_ref()
+        let is_complete = self
+            .current_protocol
+            .as_ref()
             .map(|p| p.status == TransitionStatus::Complete)
             .unwrap_or(false);
 
@@ -169,12 +176,16 @@ impl TransitionManager {
 
     /// Check if a transition is currently in progress.
     pub fn is_transitioning(&self) -> bool {
-        self.current_protocol.is_some() && self.current_protocol.as_ref().unwrap().status == TransitionStatus::InProgress
+        self.current_protocol.is_some()
+            && self.current_protocol.as_ref().unwrap().status == TransitionStatus::InProgress
     }
 
     /// Get progress of current transition.
     pub fn current_progress(&self) -> f64 {
-        self.current_protocol.as_ref().map(|p| p.progress()).unwrap_or(1.0)
+        self.current_protocol
+            .as_ref()
+            .map(|p| p.progress())
+            .unwrap_or(1.0)
     }
 
     /// Determine the recommended target state based on circadian rhythm.
@@ -185,6 +196,12 @@ impl TransitionManager {
     /// Total completed transitions.
     pub fn total_completed(&self) -> usize {
         self.completed_transitions.len()
+    }
+}
+
+impl Default for TransitionManager {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -227,7 +244,7 @@ mod tests {
             p.tick();
         }
         let prog = p.progress();
-        assert!(prog >= 0.4 && prog <= 0.6);
+        assert!((0.4..=0.6).contains(&prog));
     }
 
     #[test]
@@ -247,7 +264,7 @@ mod tests {
     #[test]
     fn test_manager_process_tick() {
         let mut m = TransitionManager::new();
-        m.initiate(DreamState::Rem, DreamState::Awake, 3);
+        let _ = m.initiate(DreamState::Rem, DreamState::Awake, 3);
         m.process_tick();
         assert!(m.is_transitioning());
     }
@@ -255,7 +272,7 @@ mod tests {
     #[test]
     fn test_manager_completion() {
         let mut m = TransitionManager::new();
-        m.initiate(DreamState::Awake, DreamState::LightSleep, 2);
+        let _ = m.initiate(DreamState::Awake, DreamState::LightSleep, 2);
         m.process_tick();
         m.process_tick();
         m.process_tick(); // triggers completion

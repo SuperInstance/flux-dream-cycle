@@ -1,26 +1,38 @@
-/// Circadian rhythm cycle management.
+//! Circadian rhythm cycle management.
 
 use crate::state_machine::DreamState;
 
 /// One phase of the circadian rhythm.
 #[derive(Clone, Debug)]
 pub struct CircadianPhase {
+    /// Display name.
     pub name: String,
-    pub start_hour: f64,   // 0.0 - 24.0
+    /// Start hour in `[0, total_cycle_hours)`.
+    pub start_hour: f64,
+    /// Length in hours; a phase may wrap past the end of the cycle.
     pub duration_hours: f64,
+    /// Recommended state during this phase.
     pub target_state: DreamState,
-    pub alertness: f64,     // 0.0 (groggy) to 1.0 (alert)
-    pub creativity: f64,    // 0.0 to 1.0
+    /// Made-up score, 0.0 (groggy) to 1.0 (alert).
+    pub alertness: f64,
+    /// Made-up score, 0.0 to 1.0.
+    pub creativity: f64,
 }
 
-/// A complete circadian cycle configuration.
+/// A schedule of phases over a cycle (24 h for [`standard`](Self::standard)).
+///
+/// The `standard` table is an illustrative, hand-written timetable — not a
+/// chronobiology model; its alertness/creativity numbers are not measured.
 pub struct CircadianRhythm {
+    /// The phases, searched in order; the first one containing the hour wins.
     pub phases: Vec<CircadianPhase>,
+    /// Cycle length in hours.
     pub total_cycle_hours: f64,
 }
 
 impl CircadianRhythm {
-    /// Create a standard human-like circadian rhythm.
+    /// The built-in 24-hour table of 11 phases (see the README for the
+    /// full table).
     pub fn standard() -> Self {
         let phases = vec![
             CircadianPhase {
@@ -118,10 +130,17 @@ impl CircadianRhythm {
         }
     }
 
-    /// Get the current phase based on a given hour.
-    pub fn phase_at(&self, hour: f64) -> &CircadianPhase {
-        let wrapped_hour = hour % self.total_cycle_hours;
-        self.phases.iter()
+    /// The phase containing `hour`, or `None` if `phases` is empty.
+    ///
+    /// `hour` is wrapped into `[0, total_cycle_hours)` with `rem_euclid`, so
+    /// negative hours work (−1.0 is 23.0). If no phase contains the hour
+    /// (gaps in a custom table, or a NaN hour) the first phase is returned.
+    pub fn try_phase_at(&self, hour: f64) -> Option<&CircadianPhase> {
+        let wrapped_hour = hour.rem_euclid(self.total_cycle_hours);
+        let first = self.phases.first()?;
+        let found = self
+            .phases
+            .iter()
             .find(|p| {
                 let end = p.start_hour + p.duration_hours;
                 if end <= self.total_cycle_hours {
@@ -130,7 +149,20 @@ impl CircadianRhythm {
                     wrapped_hour >= p.start_hour || wrapped_hour < end - self.total_cycle_hours
                 }
             })
-            .unwrap_or(&self.phases[0])
+            .unwrap_or(first);
+        Some(found)
+    }
+
+    /// The phase containing `hour` (see [`try_phase_at`](Self::try_phase_at)).
+    ///
+    /// # Panics
+    /// Panics if `phases` is empty (never for [`standard`](Self::standard)).
+    /// The `*_at` helpers below share this contract.
+    pub fn phase_at(&self, hour: f64) -> &CircadianPhase {
+        match self.try_phase_at(hour) {
+            Some(p) => p,
+            None => panic!("CircadianRhythm has no phases"),
+        }
     }
 
     /// Get alertness level at a given hour.
@@ -153,9 +185,12 @@ impl CircadianRhythm {
         &self.phase_at(hour).name
     }
 
-    /// Get all sleep hours in the cycle.
+    /// The durations (hours) of every phase whose target is not `Awake`, in
+    /// table order. Sum them for total non-awake time (14 h for
+    /// `standard`).
     pub fn sleep_hours(&self) -> Vec<f64> {
-        self.phases.iter()
+        self.phases
+            .iter()
             .filter(|p| p.target_state != DreamState::Awake)
             .map(|p| p.duration_hours)
             .collect()

@@ -1,3 +1,5 @@
+#![doc = include_str!("../README.md")]
+
 pub mod circadian;
 pub mod creative;
 pub mod journal;
@@ -10,19 +12,21 @@ pub mod transition;
 pub use circadian::CircadianRhythm;
 pub use creative::CreativeEngine;
 pub use journal::{DreamJournal, DreamTag, Vividness};
-pub use memory::{MemoryConsolidator, Importance};
+pub use memory::{Importance, MemoryConsolidator};
 pub use state_machine::{DreamState, DreamStateMachine};
 pub use transition::{TransitionManager, TransitionProtocol};
 
 #[cfg(test)]
 mod tests {
-    use super::scheduler::Scheduler;
-    use super::task::{PENDING, RUNNING, COMPLETED, FAILED, CANCELLED, CRITICAL, HIGH, NORMAL, LOW};
-    use super::state_machine::{DreamState, DreamStateMachine};
-    use super::memory::{MemoryConsolidator, Importance};
+    use super::circadian::CircadianRhythm;
     use super::creative::CreativeEngine;
     use super::journal::{DreamJournal, DreamTag, Vividness};
-    use super::circadian::CircadianRhythm;
+    use super::memory::{Importance, MemoryConsolidator};
+    use super::scheduler::Scheduler;
+    use super::state_machine::{DreamState, DreamStateMachine};
+    use super::task::{
+        CANCELLED, COMPLETED, CRITICAL, FAILED, HIGH, LOW, NORMAL, PENDING, RUNNING,
+    };
     use super::transition::TransitionManager;
 
     // ─── Task scheduler tests (original) ───
@@ -220,7 +224,8 @@ mod tests {
         mc.access(mem_id, 1);
 
         // Transition to sleep
-        tm.initiate(DreamState::Awake, DreamState::LightSleep, 3).unwrap();
+        tm.initiate(DreamState::Awake, DreamState::LightSleep, 3)
+            .unwrap();
         sm.advance();
         sm.transition(DreamState::LightSleep).unwrap();
 
@@ -236,8 +241,14 @@ mod tests {
         sm.transition(DreamState::Rem).unwrap();
 
         // Log a dream during REM
-        journal.record(3, "Sailing on a sea of completed tasks", Vividness::Vivid, 0.8,
-            vec![DreamTag::Lucid], vec!["sailing".to_string(), "tasks".to_string()]);
+        journal.record(
+            3,
+            "Sailing on a sea of completed tasks",
+            Vividness::Vivid,
+            0.8,
+            vec![DreamTag::Lucid],
+            vec!["sailing".to_string(), "tasks".to_string()],
+        );
 
         // Check circadian recommendation
         let rec = circadian.target_state_at(2.0); // 2 AM
@@ -307,17 +318,43 @@ mod tests {
         let mut journal = DreamJournal::new();
 
         // Record several dreams
-        journal.record(1, "Falling into darkness", Vividness::HyperReal, 0.95,
-            vec![DreamTag::Nightmare, DreamTag::Falling], vec!["darkness".to_string()]);
-        journal.record(2, "Flying over the city", Vividness::Vivid, 0.7,
-            vec![DreamTag::Flying, DreamTag::Lucid], vec!["city".to_string(), "flying".to_string()]);
-        journal.record(3, "Being chased through a forest", Vividness::Vivid, 0.85,
-            vec![DreamTag::Nightmare, DreamTag::Pursuit], vec!["forest".to_string(), "chased".to_string()]);
-        journal.record(4, "Turning into a bird", Vividness::HyperReal, 0.8,
-            vec![DreamTag::Transformation, DreamTag::Flying], vec!["bird".to_string()]);
+        journal.record(
+            1,
+            "Falling into darkness",
+            Vividness::HyperReal,
+            0.95,
+            vec![DreamTag::Nightmare, DreamTag::Falling],
+            vec!["darkness".to_string()],
+        );
+        journal.record(
+            2,
+            "Flying over the city",
+            Vividness::Vivid,
+            0.7,
+            vec![DreamTag::Flying, DreamTag::Lucid],
+            vec!["city".to_string(), "flying".to_string()],
+        );
+        journal.record(
+            3,
+            "Being chased through a forest",
+            Vividness::Vivid,
+            0.85,
+            vec![DreamTag::Nightmare, DreamTag::Pursuit],
+            vec!["forest".to_string(), "chased".to_string()],
+        );
+        journal.record(
+            4,
+            "Turning into a bird",
+            Vividness::HyperReal,
+            0.8,
+            vec![DreamTag::Transformation, DreamTag::Flying],
+            vec!["bird".to_string()],
+        );
 
         // Add analyses
-        journal.add_analysis(1, "Anxiety about losing control").unwrap();
+        journal
+            .add_analysis(1, "Anxiety about losing control")
+            .unwrap();
         journal.add_analysis(2, "Desire for freedom").unwrap();
 
         // Summarize

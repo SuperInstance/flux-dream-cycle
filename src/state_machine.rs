@@ -1,13 +1,18 @@
-/// Dream state machine with five distinct consciousness states.
+//! Dream state machine with five distinct consciousness states.
 use std::fmt;
 
 /// The possible states of the dreaming consciousness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DreamState {
+    /// Not sleeping (depth 0).
     Awake,
+    /// Light sleep (depth 1).
     LightSleep,
+    /// Deep sleep (depth 3, the deepest).
     DeepSleep,
+    /// REM sleep, dreaming (depth 2).
     Rem,
+    /// Lucid dreaming (depth 2).
     Lucid,
 }
 
@@ -26,7 +31,10 @@ impl fmt::Display for DreamState {
 impl DreamState {
     /// Returns true if this state is any form of sleep.
     pub fn is_sleeping(&self) -> bool {
-        matches!(self, DreamState::LightSleep | DreamState::DeepSleep | DreamState::Rem | DreamState::Lucid)
+        matches!(
+            self,
+            DreamState::LightSleep | DreamState::DeepSleep | DreamState::Rem | DreamState::Lucid
+        )
     }
 
     /// Returns true if the state involves dreaming.
@@ -34,7 +42,8 @@ impl DreamState {
         matches!(self, DreamState::Rem | DreamState::Lucid)
     }
 
-    /// Depth of sleep from 0 (awake) to 4 (deep sleep).
+    /// Depth of sleep: Awake 0, LightSleep 1, Rem 2, Lucid 2, DeepSleep 3
+    /// (the maximum is 3, not 4 as an earlier comment said).
     pub fn depth(&self) -> u8 {
         match self {
             DreamState::Awake => 0,
@@ -49,14 +58,17 @@ impl DreamState {
     pub fn valid_transitions(&self) -> Vec<DreamState> {
         match self {
             DreamState::Awake => vec![DreamState::LightSleep],
-            DreamState::LightSleep => vec![DreamState::Awake, DreamState::DeepSleep, DreamState::Rem],
+            DreamState::LightSleep => {
+                vec![DreamState::Awake, DreamState::DeepSleep, DreamState::Rem]
+            }
             DreamState::DeepSleep => vec![DreamState::LightSleep, DreamState::Rem],
             DreamState::Rem => vec![DreamState::LightSleep, DreamState::Awake, DreamState::Lucid],
             DreamState::Lucid => vec![DreamState::Rem, DreamState::Awake, DreamState::LightSleep],
         }
     }
 
-    /// Check if transitioning to target state is valid.
+    /// Check if transitioning to target state is valid: a listed
+    /// transition, or the same state (a no-op, always allowed).
     pub fn can_transition_to(&self, target: &DreamState) -> bool {
         if self == target {
             return true; // self-transitions are allowed (no-op)
@@ -68,19 +80,32 @@ impl DreamState {
 /// A record of a state transition event.
 #[derive(Clone, Debug)]
 pub struct TransitionEvent {
+    /// State before.
     pub from: DreamState,
+    /// State after.
     pub to: DreamState,
+    /// Machine tick at which it happened.
     pub tick: u64,
 }
 
 /// The dream state machine that manages consciousness transitions.
 pub struct DreamStateMachine {
+    /// Current state (starts `Awake`).
     pub state: DreamState,
+    /// Tick counter, advanced only by [`advance`](Self::advance).
     pub tick: u64,
+    /// Every successful transition, in order (self-transitions included).
     pub history: Vec<TransitionEvent>,
 }
 
+impl Default for DreamStateMachine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DreamStateMachine {
+    /// Awake at tick 0 with empty history.
     pub fn new() -> Self {
         Self {
             state: DreamState::Awake,
@@ -95,6 +120,11 @@ impl DreamStateMachine {
     }
 
     /// Attempt to transition to a new dream state.
+    ///
+    /// # Errors
+    /// `"Cannot transition from X to Y"` if `target` is not in
+    /// `state.valid_transitions()` and differs from `state`; the state is
+    /// then unchanged.
     pub fn transition(&mut self, target: DreamState) -> Result<(), String> {
         if self.state.can_transition_to(&target) {
             let from = self.state;
@@ -118,7 +148,9 @@ impl DreamStateMachine {
         self.history.len()
     }
 
-    /// Count how many ticks were spent in a given state.
+    /// Ticks spent in `state` from tick 0 to the current tick, assuming the
+    /// machine started `Awake` (true unless `state`/`history` were edited
+    /// directly).
     pub fn ticks_in_state(&self, state: DreamState) -> u64 {
         let mut count = 0u64;
         let mut current = DreamState::Awake;
@@ -234,7 +266,7 @@ mod tests {
         sm.transition(DreamState::LightSleep).unwrap(); // at tick 3
         sm.advance(); // tick 4
         sm.advance(); // tick 5
-        // Awake from 0..3 = 3 ticks
+                      // Awake from 0..3 = 3 ticks
         assert_eq!(sm.ticks_in_state(DreamState::Awake), 3);
     }
 }
